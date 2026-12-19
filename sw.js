@@ -1,9 +1,15 @@
-const CACHE_NAME = 'kidos-tracker-v1';
+const CACHE_NAME = 'kidos-allinone-v4';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
-  './icon.svg'
+  './icon.svg',
+  './js/data.js',
+  './js/utils.js',
+  './js/tvCamMode.js',
+  './js/kidMode.js',
+  './js/parentMode.js',
+  './js/app.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -28,7 +34,6 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
-  // Never cache Gemini API calls
   if (request.url.includes('generativelanguage.googleapis.com')) return;
 
   event.respondWith(
