@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#2D6A4F"/>
+  <circle cx="256" cy="236" r="116" fill="#F8F7F4"/>
+  <path d="M196 230c0-10 8-18 18-18s18 8 18 18-8 18-18 18-18-8-18-18zm84 0c0-10 8-18 18-18s18 8 18 18-8 18-18 18-18-8-18-18z" fill="#2D6A4F"/>
+  <path d="M214 276c12 18 28 26 42 26s30-8 42-26" fill="none" stroke="#2D6A4F" stroke-width="16" stroke-linecap="round"/>
+  <path d="M256 84c14-24 44-32 64-18-10 24-30 38-64 18z" fill="#95D5B2"/>
+  <text x="256" y="424" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="64" font-weight="800" fill="#F8F7F4" letter-spacing="2">KID-OS</text>
+</svg>

@@ -1,0 +1,1775 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#2D6A4F" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Kid-OS" />
+  <title>Kid-OS Tracker & Anki Generator</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Be Vietnam Pro"', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            cream: '#F8F7F4',
+            sage: {
+              50: '#F0F7F4',
+              100: '#D8F3DC',
+              200: '#B7E4C7',
+              500: '#40916C',
+              600: '#2D6A4F',
+              700: '#1B4332',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      background-color: #F8F7F4;
+      color: #1E293B;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: contain;
+    }
+    .safe-bottom {
+      padding-bottom: env(safe-area-inset-bottom, 12px);
+    }
+    input[type="range"] {
+      accent-color: #2D6A4F;
+    }
+  </style>
+</head>
+<body class="font-sans antialiased">
+  <div id="root"></div>
+
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // =========================================================================
+    // CONSTANTS & SCHEMA
+    // =========================================================================
+    const CHILD_DOB = '2024-01-21';
+    const CHANNELS = ['Sách', 'Cơ miệng', 'Laptop', 'Audio', 'Tự lập'];
+    const SPEECH_SUGGESTIONS = ['L/N', 'Tr/Ch', 'S/X', 'Âm cuối'];
+    const SCREEN_QUICK_OPTIONS = [0, 10, 15, 20, 25, 30];
+    const ANKI_TAGS = [
+      { id: 'XeCo', label: 'Xe cộ (XeCo)' },
+      { id: 'DongVat', label: 'Động vật (DongVat)' },
+      { id: 'HanhDong', label: 'Hành động (HanhDong)' },
+      { id: 'Phonics', label: 'Phonics' },
+    ];
+    const GEMINI_MODELS = [
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Nhanh - Khuyên dùng)' },
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Chuyên sâu)' },
+      { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+    ];
+
+    const STORAGE_KEYS = {
+      LOGS: 'kidos_observation_logs_v1',
+      CARDS: 'kidos_anki_cards_v1',
+      API_KEY: 'kidos_gemini_api_key_v1',
+      MODEL: 'kidos_gemini_model_v1',
+      WEEKLY_MENU: 'kidos_weekly_menu_v1',
+      COACH_RESULT: 'kidos_coach_result_v1',
+    };
+
+    // =========================================================================
+    // DATE & DATA UTILITIES
+    // =========================================================================
+    function formatLocalDateISO(dateObj = new Date()) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const d = String(dateObj.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function parseLocalDate(isoStr) {
+      const [y, m, d] = isoStr.split('-').map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    function addDaysISO(isoStr, deltaDays) {
+      const d = parseLocalDate(isoStr);
+      d.setDate(d.getDate() + deltaDays);
+      return formatLocalDateISO(d);
+    }
+
+    function formatDisplayDate(isoStr) {
+      if (!isoStr) return '';
+      const [y, m, d] = isoStr.split('-');
+      return `${d}/${m}/${y}`;
+    }
+
+    function getChildAgeLabel() {
+      const dob = parseLocalDate(CHILD_DOB);
+      const now = new Date();
+      let months = (now.getFullYear() - dob.getFullYear()) * 12 + (now.getMonth() - dob.getMonth());
+      if (now.getDate() < dob.getDate()) months -= 1;
+      if (months < 0) return 'Bé trai';
+      const years = Math.floor(months / 12);
+      const remMonths = months % 12;
+      return years > 0 ? `${years} tuổi ${remMonths} tháng` : `${remMonths} tháng`;
+    }
+
+    function loadJSON(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function saveJSON(key, value) {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch (e) {
+        console.error('LocalStorage save error:', e);
+      }
+    }
+
+    // =========================================================================
+    // VETO & DASHBOARD LOGIC (LUỒNG 1)
+    // =========================================================================
+    function analyzeLogs(logs) {
+      const todayISO = formatLocalDateISO();
+      const sevenDaysStartISO = addDaysISO(todayISO, -6);
+
+      // Aggregate by date (Ngay)
+      const byDate = {};
+      logs.forEach((log) => {
+        if (!log.Ngay) return;
+        if (!byDate[log.Ngay]) {
+          byDate[log.Ngay] = {
+            date: log.Ngay,
+            screenMinutes: 0,
+            minInterest: 5,
+            channels: [],
+            logs: [],
+          };
+        }
+        byDate[log.Ngay].screenMinutes += Number(log.Thoi_Luong_Man_Hinh || 0);
+        byDate[log.Ngay].minInterest = Math.min(
+          byDate[log.Ngay].minInterest,
+          Number(log.Muc_Do_Hung_Thu || 5)
+        );
+        (log.Kenh_Thuc_Hanh || []).forEach((ch) => byDate[log.Ngay].channels.push(ch));
+        byDate[log.Ngay].logs.push(log);
+      });
+
+      const sortedDates = Object.keys(byDate).sort();
+      const alerts = [];
+
+      sortedDates.forEach((date) => {
+        const dayData = byDate[date];
+        // Veto Đỏ: Màn hình > 20 phút
+        if (dayData.screenMinutes > 20) {
+          alerts.push({
+            id: `red-${date}`,
+            type: 'RED',
+            date,
+            title: 'Veto Đỏ: Vượt giới hạn màn hình',
+            detail: `Tổng thời lượng màn hình ${dayData.screenMinutes} phút (> 20 phút).`,
+          });
+        }
+
+        // Veto Vàng: Hứng thú 1-2 sao trong 2 ngày liên tiếp
+        const prevDate = addDaysISO(date, -1);
+        const prevData = byDate[prevDate];
+        if (dayData.minInterest <= 2 && prevData && prevData.minInterest <= 2) {
+          alerts.push({
+            id: `yellow-${date}`,
+            type: 'YELLOW',
+            date,
+            title: 'Veto Vàng: Hứng thú thấp 2 ngày liên tiếp',
+            detail: `Ngày ${formatDisplayDate(prevDate)} (${prevData.minInterest}★) và ${formatDisplayDate(date)} (${dayData.minInterest}★). Cần đổi kênh/hoạt động nhẹ nhàng hơn.`,
+          });
+        }
+      });
+
+      // Sort alerts newest first
+      alerts.sort((a, b) => b.date.localeCompare(a.date));
+
+      // Last 7 days metrics
+      const recent7DaysLogs = logs
+        .filter((l) => l.Ngay >= sevenDaysStartISO && l.Ngay <= todayISO)
+        .sort((a, b) => b.Ngay.localeCompare(a.Ngay) || (b.updatedAt || 0) - (a.updatedAt || 0));
+
+      const recentDates = sortedDates.filter((d) => d >= sevenDaysStartISO && d <= todayISO);
+      const totalScreen7d = recentDates.reduce((sum, d) => sum + byDate[d].screenMinutes, 0);
+      const avgScreen7d = recentDates.length > 0 ? Math.round((totalScreen7d / recentDates.length) * 10) / 10 : 0;
+
+      const channelCounts7d = {};
+      CHANNELS.forEach((c) => (channelCounts7d[c] = 0));
+      recent7DaysLogs.forEach((l) => {
+        (l.Kenh_Thuc_Hanh || []).forEach((ch) => {
+          if (channelCounts7d[ch] !== undefined) channelCounts7d[ch] += 1;
+        });
+      });
+
+      // Active alerts in last 7 days for badge
+      const recentAlertsCount = alerts.filter((a) => a.date >= sevenDaysStartISO).length;
+
+      return {
+        alerts,
+        recentAlertsCount,
+        avgScreen7d,
+        loggedDays7d: recentDates.length,
+        channelCounts7d,
+        recent7DaysLogs,
+      };
+    }
+
+    // =========================================================================
+    // ANKI CARD & CSV / JSON HELPERS (LUỒNG 3)
+    // =========================================================================
+    function capitalizeFirst(str) {
+      const s = (str || '').trim();
+      if (!s) return '';
+      return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+
+    function toMediaSlug(english) {
+      return (english || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, '_')
+        .replace(/[^a-z0-9_-]/g, '');
+    }
+
+    function buildAnkiCard({ id, english, ipa, vietnamese, tag }) {
+      const cleanEnglish = capitalizeFirst(english);
+      const slug = toMediaSlug(cleanEnglish) || 'word';
+      const cleanTag = (tag || 'XeCo').replace(/^KidOS::/, '');
+      return {
+        id: id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        English: cleanEnglish,
+        IPA_Ending_Focus: (ipa || '').trim(),
+        Vietnamese: (vietnamese || '').trim(),
+        Image_File: `<img src='${slug}.jpg'>`,
+        Audio_File: `[sound:${slug}.mp3]`,
+        Tags: `KidOS::${cleanTag}`,
+      };
+    }
+
+    function escapeCSVField(val) {
+      const str = String(val ?? '');
+      if (/[",\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    }
+
+    function downloadAnkiCSV(cards) {
+      const headers = ['English', 'IPA_Ending_Focus', 'Vietnamese', 'Image_File', 'Audio_File', 'Tags'];
+      const rows = cards.map((c) =>
+        headers.map((h) => escapeCSVField(c[h])).join(',')
+      );
+      const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      triggerDownload(blob, `kidos-anki-${formatLocalDateISO()}.csv`);
+    }
+
+    function triggerDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    // =========================================================================
+    // GEMINI API CLIENT (LUỒNG 2)
+    // =========================================================================
+    async function callGemini({ apiKey, model, systemPrompt, userPrompt }) {
+      const key = (apiKey || '').trim();
+      if (!key) {
+        throw new Error('Vui lòng nhập Gemini API Key ở mục Cài đặt phía trên.');
+      }
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            temperature: 0.7,
+          },
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data?.error?.message || `Lỗi HTTP ${res.status}`;
+        throw new Error(msg);
+      }
+
+      const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('\n') || '';
+      if (!text) {
+        throw new Error('Gemini không trả về nội dung. Vui lòng thử lại.');
+      }
+      return text;
+    }
+
+    function extractJSONBlock(text) {
+      const match = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      const raw = match ? match[1].trim() : text.trim();
+      return JSON.parse(raw);
+    }
+
+    // =========================================================================
+    // ICONS (Lightweight inline SVGs)
+    // =========================================================================
+    const Icons = {
+      Log: ({ className }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+        </svg>
+      ),
+      Dashboard: ({ className }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+        </svg>
+      ),
+      Sparkles: ({ className }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" />
+        </svg>
+      ),
+      Cards: ({ className }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+        </svg>
+      ),
+      Star: ({ filled, className }) => (
+        <svg className={className} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
+        </svg>
+      ),
+      Alert: ({ className }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+        </svg>
+      ),
+      Check: ({ className }) => (
+        <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.2">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+        </svg>
+      ),
+    };
+
+    // =========================================================================
+    // TAB 1: QUICK LOG
+    // =========================================================================
+    function QuickLogTab({ logs, onSaveLog, onDeleteLog, toast }) {
+      const emptyForm = () => ({
+        id: null,
+        Ngay: formatLocalDateISO(),
+        Kenh_Thuc_Hanh: [],
+        Thoi_Luong_Man_Hinh: 10,
+        Am_Moi_Chuan: '',
+        Am_Ngong_Vap: '',
+        Muc_Do_Hung_Thu: 4,
+        Ghi_Chu_Cam_Xuc: '',
+        Link_File_Ghi_Am: '',
+      });
+
+      const [form, setForm] = useState(emptyForm);
+      const [error, setError] = useState('');
+      const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+      const formTopRef = useRef(null);
+
+      const toggleChannel = (ch) => {
+        setError('');
+        setForm((prev) => {
+          const exists = prev.Kenh_Thuc_Hanh.includes(ch);
+          return {
+            ...prev,
+            Kenh_Thuc_Hanh: exists
+              ? prev.Kenh_Thuc_Hanh.filter((item) => item !== ch)
+              : [...prev.Kenh_Thuc_Hanh, ch],
+          };
+        });
+      };
+
+      const appendSpeechSuggestion = (tag) => {
+        setForm((prev) => {
+          const current = prev.Am_Ngong_Vap.trim();
+          if (!current) return { ...prev, Am_Ngong_Vap: tag };
+          const parts = current.split(',').map((s) => s.trim()).filter(Boolean);
+          if (parts.includes(tag)) {
+            return { ...prev, Am_Ngong_Vap: parts.filter((p) => p !== tag).join(', ') };
+          }
+          return { ...prev, Am_Ngong_Vap: [...parts, tag].join(', ') };
+        });
+      };
+
+      const handleSubmit = (e) => {
+        e.preventDefault();
+        if (!form.Ngay) {
+          setError('Vui lòng chọn ngày.');
+          return;
+        }
+        if (form.Kenh_Thuc_Hanh.length === 0) {
+          setError('Vui lòng chọn ít nhất 1 kênh thực hành.');
+          return;
+        }
+        setError('');
+        onSaveLog({
+          ...form,
+          id: form.id || `log-${Date.now()}`,
+          Thoi_Luong_Man_Hinh: Number(form.Thoi_Luong_Man_Hinh),
+          Muc_Do_Hung_Thu: Number(form.Muc_Do_Hung_Thu),
+          updatedAt: Date.now(),
+        });
+        setForm(emptyForm());
+      };
+
+      const handleEdit = (log) => {
+        setForm({ ...log });
+        setError('');
+        formTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      };
+
+      const screenMin = Number(form.Thoi_Luong_Man_Hinh);
+      const screenBadge =
+        screenMin > 20
+          ? { text: 'Veto Đỏ (> 20p)', cls: 'bg-rose-100 text-rose-700 border-rose-200' }
+          : screenMin >= 16
+          ? { text: 'Cảnh báo nhẹ (16–20p)', cls: 'bg-amber-100 text-amber-700 border-amber-200' }
+          : { text: 'An toàn (<= 15p)', cls: 'bg-sage-100 text-sage-700 border-sage-200' };
+
+      const todayISO = formatLocalDateISO();
+      const sevenDaysAgoISO = addDaysISO(todayISO, -6);
+      const recentLogs = useMemo(
+        () =>
+          logs
+            .filter((l) => l.Ngay >= sevenDaysAgoISO)
+            .sort((a, b) => b.Ngay.localeCompare(a.Ngay) || (b.updatedAt || 0) - (a.updatedAt || 0)),
+        [logs, sevenDaysAgoISO]
+      );
+
+      return (
+        <div className="space-y-5" ref={formTopRef}>
+          <form onSubmit={handleSubmit} className="bg-white rounded-2xl shadow-sm border border-stone-200/80 p-4 space-y-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-800">
+                {form.id ? 'Chỉnh sửa Observation Log' : 'Ghi nhận nhanh mỗi tối'}
+              </h2>
+              {form.id && (
+                <button
+                  type="button"
+                  onClick={() => setForm(emptyForm())}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-700 px-2.5 py-1 rounded-lg bg-stone-100"
+                >
+                  Hủy sửa
+                </button>
+              )}
+            </div>
+
+            {/* 1. Ngay */}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+                1. Ngày ghi nhận *
+              </label>
+              <input
+                type="date"
+                value={form.Ngay}
+                onChange={(e) => setForm({ ...form, Ngay: e.target.value })}
+                className="w-full min-h-[46px] px-3.5 rounded-xl border border-stone-300 bg-stone-50/50 text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-sage-500"
+              />
+            </div>
+
+            {/* 2. Kenh_Thuc_Hanh */}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
+                2. Kênh thực hành * <span className="font-normal normal-case">(Chọn ít nhất 1)</span>
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {CHANNELS.map((ch) => {
+                  const active = form.Kenh_Thuc_Hanh.includes(ch);
+                  return (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => toggleChannel(ch)}
+                      className={`min-h-[44px] px-4 rounded-xl text-sm font-semibold border transition-all active:scale-95 ${
+                        active
+                          ? 'bg-sage-600 text-white border-sage-600 shadow-sm'
+                          : 'bg-stone-50 text-slate-700 border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      {active ? '✓ ' : ''}{ch}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. Thoi_Luong_Man_Hinh */}
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  3. Thời lượng màn hình
+                </label>
+                <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${screenBadge.cls}`}>
+                  {screenMin} phút • {screenBadge.text}
+                </span>
+              </div>
+              <div className="grid grid-cols-6 gap-1.5 mb-3">
+                {SCREEN_QUICK_OPTIONS.map((min) => {
+                  const active = screenMin === min;
+                  const isVeto = min > 20;
+                  return (
+                    <button
+                      key={min}
+                      type="button"
+                      onClick={() => setForm({ ...form, Thoi_Luong_Man_Hinh: min })}
+                      className={`min-h-[44px] rounded-xl text-sm font-bold border transition-all active:scale-95 ${
+                        active
+                          ? isVeto
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-sage-600 text-white border-sage-600'
+                          : isVeto
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : 'bg-stone-50 text-slate-700 border-stone-200'
+                      }`}
+                    >
+                      {min}p
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="60"
+                step="1"
+                value={screenMin}
+                onChange={(e) => setForm({ ...form, Thoi_Luong_Man_Hinh: Number(e.target.value) })}
+                className="w-full h-2 bg-stone-200 rounded-lg cursor-pointer"
+              />
+              <div className="flex justify-between text-[11px] text-slate-400 mt-1">
+                <span>0p</span>
+                <span>20p (Ngưỡng Veto)</span>
+                <span>60p</span>
+              </div>
+            </div>
+
+            {/* 4. Am_Moi_Chuan */}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+                4. Âm mới chuẩn
+              </label>
+              <input
+                type="text"
+                placeholder='VD: "quả na, stop"'
+                value={form.Am_Moi_Chuan}
+                onChange={(e) => setForm({ ...form, Am_Moi_Chuan: e.target.value })}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-stone-50/50 text-sm focus:outline-none focus:ring-2 focus:ring-sage-500"
+              />
+            </div>
+
+            {/* 5. Am_Ngong_Vap */}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+                5. Âm ngọng / vấp
+              </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {SPEECH_SUGGESTIONS.map((tag) => {
+                  const selected = form.Am_Ngong_Vap.split(',').map((s) => s.trim()).includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => appendSpeechSuggestion(tag)}
+                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border transition-all ${
+                        selected
+                          ? 'bg-amber-100 text-amber-800 border-amber-300'
+                          : 'bg-stone-100 text-slate-600 border-stone-200 hover:bg-stone-200/70'
+                      }`}
+                    >
+                      + {tag}
+                    </button>
+                  );
+                })}
+              </div>
+              <input
+                type="text"
+                placeholder="VD: L/N, Âm cuối"
+                value={form.Am_Ngong_Vap}
+                onChange={(e) => setForm({ ...form, Am_Ngong_Vap: e.target.value })}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-stone-50/50 text-sm focus:outline-none focus:ring-2 focus:ring-sage-500"
+              />
+            </div>
+
+            {/* 6. Muc_Do_Hung_Thu */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  6. Mức độ hứng thú
+                </label>
+                <span className="text-xs font-semibold text-amber-600">
+                  {form.Muc_Do_Hung_Thu} / 5 sao
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 bg-stone-50 p-2 rounded-xl border border-stone-200">
+                {[1, 2, 3, 4, 5].map((star) => {
+                  const filled = star <= form.Muc_Do_Hung_Thu;
+                  return (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setForm({ ...form, Muc_Do_Hung_Thu: star })}
+                      aria-label={`${star} sao`}
+                      className={`flex-1 min-h-[44px] flex items-center justify-center rounded-lg transition-transform active:scale-90 ${
+                        filled ? 'text-amber-500' : 'text-stone-300'
+                      }`}
+                    >
+                      <Icons.Star filled={filled} className="w-7 h-7" />
+                    </button>
+                  );
+                })}
+              </div>
+              {form.Muc_Do_Hung_Thu <= 2 && (
+                <p className="text-xs text-amber-700 mt-1.5 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200">
+                  Lưu ý: 1–2 sao trong 2 ngày liên tiếp sẽ kích hoạt cảnh báo Veto Vàng.
+                </p>
+              )}
+            </div>
+
+            {/* 7. Ghi_Chu_Cam_Xuc */}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+                7. Ghi chú cảm xúc
+              </label>
+              <textarea
+                rows="2"
+                placeholder="Hôm nay bé hợp tác tốt, thích đọc sách xe cộ..."
+                value={form.Ghi_Chu_Cam_Xuc}
+                onChange={(e) => setForm({ ...form, Ghi_Chu_Cam_Xuc: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-stone-50/50 text-sm focus:outline-none focus:ring-2 focus:ring-sage-500"
+              />
+            </div>
+
+            {/* 8. Link_File_Ghi_Am */}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+                8. Link file ghi âm (Google Drive / Audacity)
+              </label>
+              <input
+                type="url"
+                placeholder="https://drive.google.com/..."
+                value={form.Link_File_Ghi_Am}
+                onChange={(e) => setForm({ ...form, Link_File_Ghi_Am: e.target.value })}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-stone-50/50 text-sm focus:outline-none focus:ring-2 focus:ring-sage-500"
+              />
+            </div>
+
+            {error && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="w-full min-h-[52px] rounded-2xl bg-sage-600 hover:bg-sage-700 text-white font-bold text-base shadow-md shadow-sage-600/20 transition-all active:scale-[0.98]"
+            >
+              {form.id ? 'Cập nhật Observation Log' : 'Lưu Log Hôm Nay'}
+            </button>
+          </form>
+
+          {/* Lịch sử 7 ngày gần nhất */}
+          <section className="space-y-3">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-sm font-bold text-slate-700">Lịch sử 7 ngày gần nhất ({recentLogs.length})</h3>
+            </div>
+
+            {recentLogs.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-stone-200/80 p-6 text-center text-sm text-slate-500">
+                Chưa có log nào trong 7 ngày qua. Ba Mẹ hãy nhập log đầu tiên ở trên nhé!
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {recentLogs.map((log) => {
+                  const isRed = Number(log.Thoi_Luong_Man_Hinh) > 20;
+                  return (
+                    <div
+                      key={log.id}
+                      className={`bg-white rounded-2xl border p-3.5 shadow-sm ${
+                        isRed ? 'border-rose-300 bg-rose-50/30' : 'border-stone-200/80'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm text-slate-800">{formatDisplayDate(log.Ngay)}</span>
+                            <span
+                              className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                                isRed
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : log.Thoi_Luong_Man_Hinh >= 16
+                                  ? 'bg-amber-100 text-amber-700'
+                                  : 'bg-sage-100 text-sage-700'
+                              }`}
+                            >
+                              {log.Thoi_Luong_Man_Hinh}p màn hình
+                            </span>
+                            <span className="text-xs font-semibold">
+                              <span className="text-amber-500">{'★'.repeat(log.Muc_Do_Hung_Thu)}</span>
+                              <span className="text-stone-300">{'☆'.repeat(5 - log.Muc_Do_Hung_Thu)}</span>
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1 mt-2">
+                            {(log.Kenh_Thuc_Hanh || []).map((ch) => (
+                              <span key={ch} className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-stone-100 text-slate-700">
+                                {ch}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleEdit(log)}
+                            className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-stone-100 text-slate-700 hover:bg-stone-200"
+                          >
+                            Sửa
+                          </button>
+                          {deleteConfirmId === log.id ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteLog(log.id);
+                                setDeleteConfirmId(null);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 text-white"
+                            >
+                              Xác nhận
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteConfirmId(log.id)}
+                              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 text-rose-600 hover:bg-rose-100"
+                            >
+                              Xóa
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {(log.Am_Moi_Chuan || log.Am_Ngong_Vap || log.Ghi_Chu_Cam_Xuc || log.Link_File_Ghi_Am) && (
+                        <div className="mt-2.5 pt-2.5 border-t border-stone-100 text-xs text-slate-600 space-y-1">
+                          {log.Am_Moi_Chuan && (
+                            <p><span className="font-semibold text-sage-700">Âm chuẩn:</span> {log.Am_Moi_Chuan}</p>
+                          )}
+                          {log.Am_Ngong_Vap && (
+                            <p><span className="font-semibold text-amber-700">Ngọng/vấp:</span> {log.Am_Ngong_Vap}</p>
+                          )}
+                          {log.Ghi_Chu_Cam_Xuc && (
+                            <p><span className="font-semibold text-slate-700">Cảm xúc:</span> {log.Ghi_Chu_Cam_Xuc}</p>
+                          )}
+                          {log.Link_File_Ghi_Am && (
+                            <p className="truncate">
+                              <span className="font-semibold text-slate-700">Ghi âm:</span>{' '}
+                              <a href={log.Link_File_Ghi_Am} target="_blank" rel="noreferrer" className="text-sage-600 underline">
+                                {log.Link_File_Ghi_Am}
+                              </a>
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // TAB 2: DASHBOARD & VETO MONITOR
+    // =========================================================================
+    function DashboardTab({ analysis }) {
+      const { avgScreen7d, loggedDays7d, channelCounts7d, alerts } = analysis;
+
+      const screenStatus =
+        avgScreen7d > 20
+          ? { label: 'Vượt ngưỡng Veto', color: '#DC2626', bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200' }
+          : avgScreen7d > 15
+          ? { label: 'Cận ngưỡng (16–20p)', color: '#D97706', bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200' }
+          : { label: 'Đạt chuẩn (<= 15p)', color: '#2D6A4F', bg: 'bg-sage-50', text: 'text-sage-700', border: 'border-sage-200' };
+
+      const maxGauge = 30;
+      const pct = Math.min(100, Math.round((avgScreen7d / maxGauge) * 100));
+      const radius = 52;
+      const circumference = 2 * Math.PI * radius;
+      const strokeDashoffset = circumference - (pct / 100) * circumference;
+
+      const maxChannelCount = Math.max(1, ...Object.values(channelCounts7d));
+
+      return (
+        <div className="space-y-4">
+          {/* Đồng hồ Màn hình */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-200/80 p-4">
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-800">Đồng hồ Màn hình (7 ngày)</h2>
+                <p className="text-xs text-slate-500">Trung bình phút/ngày trên {loggedDays7d} ngày có log</p>
+              </div>
+              <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${screenStatus.bg} ${screenStatus.text} ${screenStatus.border}`}>
+                {screenStatus.label}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-6 py-2">
+              <div className="relative w-32 h-32 shrink-0 flex items-center justify-center">
+                <svg className="w-32 h-32 -rotate-90" viewBox="0 0 128 128">
+                  <circle cx="64" cy="64" r={radius} fill="none" stroke="#E7E5E4" strokeWidth="12" />
+                  <circle
+                    cx="64"
+                    cy="64"
+                    r={radius}
+                    fill="none"
+                    stroke={screenStatus.color}
+                    strokeWidth="12"
+                    strokeLinecap="round"
+                    strokeDasharray={circumference}
+                    strokeDashoffset={strokeDashoffset}
+                    style={{ transition: 'stroke-dashoffset 0.5s ease' }}
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="text-2xl font-bold text-slate-800">{avgScreen7d}</span>
+                  <span className="text-[11px] font-medium text-slate-500">phút / ngày</span>
+                </div>
+              </div>
+
+              <div className="space-y-2 text-xs flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-sage-600"></span>
+                  <span className="text-slate-600">Xanh: &le; 15 phút</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                  <span className="text-slate-600">Vàng: 16–20 phút</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
+                  <span className="text-slate-600">Đỏ: &gt; 20 phút (Veto)</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Biểu đồ cân bằng 5 Kênh */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-200/80 p-4">
+            <h2 className="text-base font-bold text-slate-800 mb-1">Cân bằng 5 Kênh (7 ngày)</h2>
+            <p className="text-xs text-slate-500 mb-4">Số lần thực hành từng kênh trong tuần qua</p>
+
+            <div className="space-y-3">
+              {CHANNELS.map((ch) => {
+                const count = channelCounts7d[ch] || 0;
+                const widthPct = Math.round((count / maxChannelCount) * 100);
+                return (
+                  <div key={ch}>
+                    <div className="flex justify-between text-xs font-semibold mb-1">
+                      <span className="text-slate-700">{ch}</span>
+                      <span className={count === 0 ? 'text-amber-600' : 'text-sage-700'}>
+                        {count} lần {count === 0 ? '(Chưa tập)' : ''}
+                      </span>
+                    </div>
+                    <div className="w-full h-3 bg-stone-100 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${
+                          count === 0 ? 'bg-stone-300' : 'bg-sage-600'
+                        }`}
+                        style={{ width: `${Math.max(count > 0 ? 8 : 0, widthPct)}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Bảng Cảnh báo Veto */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-200/80 p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-base font-bold text-slate-800">Bảng Cảnh báo Veto</h2>
+              <span className="text-xs font-semibold text-slate-500">{alerts.length} cảnh báo</span>
+            </div>
+
+            {alerts.length === 0 ? (
+              <div className="p-4 rounded-xl bg-sage-50 border border-sage-200 flex items-center gap-3 text-sage-800">
+                <Icons.Check className="w-6 h-6 shrink-0 text-sage-600" />
+                <div className="text-sm">
+                  <p className="font-bold">Tuyệt vời! Chưa có vi phạm Lệnh Veto</p>
+                  <p className="text-xs text-sage-700 mt-0.5">Thời lượng màn hình và hứng thú của bé đều đang trong vùng an toàn.</p>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {alerts.map((al) => {
+                  const isRed = al.type === 'RED';
+                  return (
+                    <div
+                      key={al.id}
+                      className={`p-3.5 rounded-xl border flex items-start gap-3 ${
+                        isRed
+                          ? 'bg-rose-50 border-rose-200 text-rose-900'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      <Icons.Alert className={`w-5 h-5 shrink-0 mt-0.5 ${isRed ? 'text-rose-600' : 'text-amber-600'}`} />
+                      <div className="text-xs space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm">{al.title}</span>
+                          <span className="px-2 py-0.5 rounded-md bg-white/70 font-semibold">
+                            {formatDisplayDate(al.date)}
+                          </span>
+                        </div>
+                        <p className="opacity-90">{al.detail}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // TAB 3: AI STUDIO HUB
+    // =========================================================================
+    function AIHubTab({ apiKey, setApiKey, model, setModel, recent7DaysLogs, weeklyMenu, setWeeklyMenu, coachResult, setCoachResult, toast }) {
+      const [showKey, setShowKey] = useState(false);
+      const [loadingMenu, setLoadingMenu] = useState(false);
+      const [loadingCoach, setLoadingCoach] = useState(false);
+      const [situation, setSituation] = useState('');
+      const [aiError, setAiError] = useState('');
+
+      const QUICK_SITUATIONS = [
+        'Bé đòi xem thêm iPad khi hết 15 phút',
+        'Bé ném đồ chơi vì không lắp được',
+        'Bé ăn vạ không chịu đi đánh răng',
+        'Bé không hợp tác khi luyện phát âm',
+      ];
+
+      const handleGenerateMenu = async () => {
+        setAiError('');
+        setLoadingMenu(true);
+        try {
+          const logSummary =
+            recent7DaysLogs.length === 0
+              ? 'Chưa có log trong 7 ngày qua. Hãy tạo thực đơn tuần khởi động cân bằng 5 kênh.'
+              : recent7DaysLogs
+                  .map(
+                    (l) =>
+                      `- Ngày ${l.Ngay}: Kênh [${(l.Kenh_Thuc_Hanh || []).join(', ')}], Màn hình ${l.Thoi_Luong_Man_Hinh}p, Âm chuẩn "${l.Am_Moi_Chuan || 'không'}", Âm ngọng/vấp "${l.Am_Ngong_Vap || 'không'}", Hứng thú ${l.Muc_Do_Hung_Thu}/5★, Cảm xúc "${l.Ghi_Chu_Cam_Xuc || 'không'}"`
+                  )
+                  .join('\n');
+
+          const systemPrompt = `Bạn là Curriculum Agent của hệ thống Kid-OS v3.1, thiết kế thực đơn hoạt động tuần cho bé trai sinh ngày 21/01/2024 (${getChildAgeLabel()}).
+Nguyên tắc bắt buộc:
+- Cân bằng 5 kênh: Sách, Cơ miệng, Laptop, Audio, Tự lập.
+- Giới hạn màn hình (Laptop/iPad) tuyệt đối <= 20 phút/ngày (lý tưởng <= 15p).
+- Ưu tiên khắc phục các âm ngọng/vấp được ghi nhận trong log, đồng thời giữ hứng thú cao.
+- Trả về DUY NHẤT một JSON array gồm 7 object tương ứng Thứ 2 đến Chủ Nhật, không thêm giải thích thừa:
+[
+  {
+    "day": "Thứ 2",
+    "channels": "Sách + Cơ miệng",
+    "activity": "Tên hoạt động cụ thể 15-20 phút",
+    "speechFocus": "Âm/từ trọng tâm",
+    "screenLimit": "0p hoặc 10p"
+  }
+]`;
+
+          const text = await callGemini({
+            apiKey,
+            model,
+            systemPrompt,
+            userPrompt: `Dữ liệu Observation Log 7 ngày gần nhất:\n${logSummary}\n\nHãy tạo thực đơn tuần mới dạng JSON.`,
+          });
+
+          try {
+            const parsed = extractJSONBlock(text);
+            if (Array.isArray(parsed)) {
+              setWeeklyMenu({ type: 'table', data: parsed, createdAt: new Date().toLocaleString('vi-VN') });
+            } else {
+              setWeeklyMenu({ type: 'text', data: text, createdAt: new Date().toLocaleString('vi-VN') });
+            }
+          } catch {
+            setWeeklyMenu({ type: 'text', data: text, createdAt: new Date().toLocaleString('vi-VN') });
+          }
+          toast('Đã tạo Thực đơn Tuần mới!');
+        } catch (err) {
+          setAiError(err.message);
+        } finally {
+          setLoadingMenu(false);
+        }
+      };
+
+      const handleCoach = async () => {
+        if (!situation.trim()) {
+          setAiError('Vui lòng nhập tình huống bé đang gặp phải.');
+          return;
+        }
+        setAiError('');
+        setLoadingCoach(true);
+        try {
+          const systemPrompt = `Bạn là Parent Coach Agent cho phụ huynh có bé trai sinh 21/01/2024 (${getChildAgeLabel()}).
+Hãy phản hồi cực kỳ ngắn gọn, thực chiến để ba mẹ đọc trong 5 giây khi bé đang ăn vạ/không hợp tác.
+Trả về DUY NHẤT JSON object theo mẫu:
+{
+  "step1_connect": "Câu nói/hành động cụ thể để kết nối cảm xúc với bé",
+  "step2_boundary": "Câu nói/hành động cụ thể để đặt giới hạn bình tĩnh và chuyển hướng"
+}`;
+
+          const text = await callGemini({
+            apiKey,
+            model,
+            systemPrompt,
+            userPrompt: `Tình huống hiện tại: ${situation.trim()}`,
+          });
+
+          try {
+            const parsed = extractJSONBlock(text);
+            setCoachResult({
+              type: 'structured',
+              situation: situation.trim(),
+              step1: parsed.step1_connect || text,
+              step2: parsed.step2_boundary || '',
+            });
+          } catch {
+            setCoachResult({
+              type: 'text',
+              situation: situation.trim(),
+              text,
+            });
+          }
+        } catch (err) {
+          setAiError(err.message);
+        } finally {
+          setLoadingCoach(false);
+        }
+      };
+
+      return (
+        <div className="space-y-4">
+          {/* Cài đặt Gemini API Key */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-200/80 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-800">Cài đặt Google AI Studio (Gemini)</h2>
+              <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${apiKey ? 'bg-sage-100 text-sage-700' : 'bg-stone-100 text-slate-500'}`}>
+                {apiKey ? 'Đã lưu cục bộ' : 'Chưa có Key'}
+              </span>
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type={showKey ? 'text' : 'password'}
+                placeholder="Dán Gemini API Key (AIza...)"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-stone-50/50 text-sm focus:outline-none focus:ring-2 focus:ring-sage-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowKey((s) => !s)}
+                className="min-h-[44px] px-3.5 rounded-xl bg-stone-100 text-xs font-semibold text-slate-700 hover:bg-stone-200"
+              >
+                {showKey ? 'Ẩn' : 'Hiện'}
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Model Gemini</label>
+              <select
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                className="w-full py-2.5 px-3 rounded-xl border border-stone-300 bg-stone-50/50 text-xs font-medium text-slate-700 leading-normal"
+              >
+                {GEMINI_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {aiError && (
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+              {aiError}
+            </div>
+          )}
+
+          {/* Nút 1: Curriculum Agent */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-200/80 p-4 space-y-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-800">1. Curriculum Agent – Thực đơn Tuần</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Đóng gói tự động {recent7DaysLogs.length} log trong 7 ngày gần nhất để đề xuất kế hoạch cân bằng 5 kênh.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={loadingMenu}
+              onClick={handleGenerateMenu}
+              className="w-full min-h-[48px] rounded-xl bg-sage-600 hover:bg-sage-700 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
+            >
+              <Icons.Sparkles className="w-4 h-4" />
+              {loadingMenu ? 'Đang tạo Thực đơn Tuần...' : 'Tạo Thực đơn Tuần'}
+            </button>
+
+            {weeklyMenu && (
+              <div className="pt-2 space-y-2">
+                <div className="flex justify-between items-center text-[11px] text-slate-400">
+                  <span>Cập nhật: {weeklyMenu.createdAt}</span>
+                </div>
+                {weeklyMenu.type === 'table' ? (
+                  <div className="space-y-2">
+                    {weeklyMenu.data.map((row, idx) => (
+                      <div key={idx} className="p-3 rounded-xl bg-stone-50 border border-stone-200/80 text-xs space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-sage-700">{row.day}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-sage-100 text-sage-800 font-semibold">
+                            {row.channels}
+                          </span>
+                        </div>
+                        <p className="text-slate-800 font-medium">{row.activity}</p>
+                        <div className="flex flex-wrap gap-3 text-[11px] text-slate-500">
+                          <span>Trọng tâm âm: <strong className="text-slate-700">{row.speechFocus}</strong></span>
+                          <span>Màn hình: <strong className="text-slate-700">{row.screenLimit}</strong></span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <pre className="whitespace-pre-wrap text-xs bg-stone-50 p-3 rounded-xl border border-stone-200 text-slate-700 font-sans">
+                    {weeklyMenu.data}
+                  </pre>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Nút 2: Parent Coach Agent */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-200/80 p-4 space-y-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-800">2. Parent Coach – Cứu hộ Tình huống</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Trả về kịch bản 2 bước (Kết nối cảm xúc &rarr; Đặt giới hạn) trong 5 giây.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_SITUATIONS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setSituation(s)}
+                  className="text-[11px] font-medium px-2.5 py-1.5 rounded-lg bg-stone-100 text-slate-700 hover:bg-stone-200 text-left"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+
+            <textarea
+              rows="2"
+              placeholder="Mô tả nhanh tình huống bé đang ăn vạ / không hợp tác..."
+              value={situation}
+              onChange={(e) => setSituation(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-stone-50/50 text-sm focus:outline-none focus:ring-2 focus:ring-sage-500"
+            />
+
+            <button
+              type="button"
+              disabled={loadingCoach}
+              onClick={handleCoach}
+              className="w-full min-h-[48px] rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white font-bold text-sm transition-all active:scale-[0.98]"
+            >
+              {loadingCoach ? 'Đang tạo kịch bản 2 bước...' : 'Cứu hộ Tình huống ngay'}
+            </button>
+
+            {coachResult && (
+              <div className="pt-2 space-y-2.5">
+                {coachResult.type === 'structured' ? (
+                  <>
+                    <div className="p-3.5 rounded-xl bg-sage-50 border border-sage-200">
+                      <span className="text-[11px] font-bold uppercase tracking-wide text-sage-700">
+                        Bước 1: Kết nối cảm xúc
+                      </span>
+                      <p className="text-sm text-slate-800 mt-1 font-medium">{coachResult.step1}</p>
+                    </div>
+                    {coachResult.step2 && (
+                      <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200">
+                        <span className="text-[11px] font-bold uppercase tracking-wide text-amber-800">
+                          Bước 2: Đặt giới hạn
+                        </span>
+                        <p className="text-sm text-slate-800 mt-1 font-medium">{coachResult.step2}</p>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <pre className="whitespace-pre-wrap text-xs bg-stone-50 p-3 rounded-xl border border-stone-200 text-slate-700 font-sans">
+                    {coachResult.text}
+                  </pre>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // TAB 4: ANKI CSV GENERATOR & JSON BACKUP
+    // =========================================================================
+    function AnkiTab({ cards, setCards, apiKey, model, logs, onRestoreData, toast }) {
+      const [mode, setMode] = useState('single'); // 'single' | 'bulk'
+      const [tag, setTag] = useState('XeCo');
+      const [english, setEnglish] = useState('');
+      const [ipa, setIpa] = useState('');
+      const [vietnamese, setVietnamese] = useState('');
+      const [bulkText, setBulkText] = useState('');
+      const [aiLoading, setAiLoading] = useState(false);
+      const [error, setError] = useState('');
+      const fileInputRef = useRef(null);
+
+      const handleAiFillSingleIPA = async () => {
+        if (!english.trim()) {
+          setError('Nhập từ tiếng Anh trước khi gọi AI điền IPA.');
+          return;
+        }
+        setError('');
+        setAiLoading(true);
+        try {
+          const text = await callGemini({
+            apiKey,
+            model,
+            systemPrompt:
+              'Bạn là chuyên gia ngữ âm tiếng Anh cho trẻ nhỏ. Trả về DUY NHẤT phiên âm IPA kèm ghi chú bật âm cuối ngắn gọn bằng tiếng Việt (ví dụ: /trʌk/ (bật /k/)). Không giải thích thêm.',
+            userPrompt: `Từ: ${english.trim()}`,
+          });
+          setIpa(text.trim().replace(/^["']|["']$/g, ''));
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setAiLoading(false);
+        }
+      };
+
+      const handleAddSingle = (e) => {
+        e.preventDefault();
+        if (!english.trim() || !vietnamese.trim()) {
+          setError('Vui lòng nhập ít nhất từ Tiếng Anh và Tiếng Việt.');
+          return;
+        }
+        setError('');
+        const newCard = buildAnkiCard({ english, ipa, vietnamese, tag });
+        setCards((prev) => [newCard, ...prev]);
+        setEnglish('');
+        setIpa('');
+        setVietnamese('');
+        toast(`Đã thêm thẻ "${newCard.English}"`);
+      };
+
+      const handleAddBulk = () => {
+        const lines = bulkText
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (lines.length === 0) {
+          setError('Vui lòng dán ít nhất 1 dòng.');
+          return;
+        }
+        setError('');
+        const added = [];
+        lines.forEach((line) => {
+          const parts = line.split('|').map((p) => p.trim());
+          if (parts.length >= 3) {
+            added.push(buildAnkiCard({ english: parts[0], ipa: parts[1], vietnamese: parts[2], tag }));
+          } else if (parts.length === 2) {
+            added.push(buildAnkiCard({ english: parts[0], ipa: '', vietnamese: parts[1], tag }));
+          }
+        });
+        if (added.length === 0) {
+          setError('Định dạng chưa đúng. Hãy dùng: English | IPA | Vietnamese');
+          return;
+        }
+        setCards((prev) => [...added, ...prev]);
+        setBulkText('');
+        toast(`Đã thêm ${added.length} thẻ Anki!`);
+      };
+
+      const handleExportJSON = () => {
+        const backup = {
+          app: 'Kid-OS Tracker & Anki Generator',
+          version: '1.0',
+          exportedAt: new Date().toISOString(),
+          logs,
+          cards,
+        };
+        const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8' });
+        triggerDownload(blob, `kidos-backup-${formatLocalDateISO()}.json`);
+        toast('Đã xuất file sao lưu JSON!');
+      };
+
+      const handleImportJSON = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            if (!Array.isArray(parsed.logs) && !Array.isArray(parsed.cards)) {
+              throw new Error('File JSON không đúng định dạng Kid-OS.');
+            }
+            onRestoreData({
+              logs: Array.isArray(parsed.logs) ? parsed.logs : [],
+              cards: Array.isArray(parsed.cards) ? parsed.cards : [],
+            });
+            toast('Đã khôi phục dữ liệu thành công!');
+          } catch (err) {
+            setError(err.message || 'Không thể đọc file JSON.');
+          }
+        };
+        reader.readAsText(file, 'UTF-8');
+        e.target.value = '';
+      };
+
+      const previewSlug = toMediaSlug(english) || 'truck';
+
+      return (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-200/80 p-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-800">Tạo thẻ Anki (6 cột CSV)</h2>
+              <div className="flex bg-stone-100 p-1 rounded-xl text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setMode('single')}
+                  className={`px-3 py-1.5 rounded-lg transition-all ${mode === 'single' ? 'bg-white text-sage-700 shadow-sm' : 'text-slate-500'}`}
+                >
+                  Từng từ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('bulk')}
+                  className={`px-3 py-1.5 rounded-lg transition-all ${mode === 'bulk' ? 'bg-white text-sage-700 shadow-sm' : 'text-slate-500'}`}
+                >
+                  Dán nhanh
+                </button>
+              </div>
+            </div>
+
+            {/* Tag Selector */}
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+                Chủ đề (Tags: KidOS::{tag})
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {ANKI_TAGS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTag(t.id)}
+                    className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold border transition-all ${
+                      tag === t.id
+                        ? 'bg-sage-600 text-white border-sage-600'
+                        : 'bg-stone-50 text-slate-700 border-stone-200'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {mode === 'single' ? (
+              <form onSubmit={handleAddSingle} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">English *</label>
+                  <input
+                    type="text"
+                    placeholder="VD: Truck"
+                    value={english}
+                    onChange={(e) => setEnglish(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-stone-50/50 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">IPA & Ending Focus</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="VD: /trʌk/ (bật /k/)"
+                      value={ipa}
+                      onChange={(e) => setIpa(e.target.value)}
+                      className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-stone-50/50 text-sm"
+                    />
+                    <button
+                      type="button"
+                      disabled={aiLoading}
+                      onClick={handleAiFillSingleIPA}
+                      className="min-h-[44px] px-3 rounded-xl bg-sage-50 text-sage-700 border border-sage-200 text-xs font-bold hover:bg-sage-100 shrink-0"
+                    >
+                      {aiLoading ? '...' : 'AI điền IPA'}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Vietnamese *</label>
+                  <input
+                    type="text"
+                    placeholder="VD: Xe tải"
+                    value={vietnamese}
+                    onChange={(e) => setVietnamese(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 bg-stone-50/50 text-sm"
+                  />
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 text-[11px] text-slate-500 space-y-0.5">
+                  <p>Tự động tạo Image: <code className="text-slate-700">&lt;img src='{previewSlug}.jpg'&gt;</code></p>
+                  <p>Tự động tạo Audio: <code className="text-slate-700">[sound:{previewSlug}.mp3]</code></p>
+                </div>
+
+                <button
+                  type="submit"
+                  className="w-full min-h-[46px] rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold text-sm"
+                >
+                  + Thêm thẻ Anki
+                </button>
+              </form>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-500">
+                  Mỗi dòng 1 từ theo định dạng: <code className="bg-stone-100 px-1.5 py-0.5 rounded">English | IPA | Vietnamese</code>
+                </p>
+                <textarea
+                  rows="5"
+                  placeholder={'Truck | /trʌk/ (bật /k/) | Xe tải\nBus | /bʌs/ (xì /s/) | Xe buýt'}
+                  value={bulkText}
+                  onChange={(e) => setBulkText(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 bg-stone-50/50 text-sm font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddBulk}
+                  className="w-full min-h-[46px] rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold text-sm"
+                >
+                  + Thêm danh sách thẻ
+                </button>
+              </div>
+            )}
+
+            {error && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                {error}
+              </div>
+            )}
+          </div>
+
+          {/* Danh sách thẻ & Xuất CSV */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-200/80 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-800">Danh sách thẻ ({cards.length})</h3>
+              {cards.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCards([])}
+                  className="text-xs font-semibold text-rose-600 hover:underline"
+                >
+                  Xóa tất cả
+                </button>
+              )}
+            </div>
+
+            {cards.length === 0 ? (
+              <p className="text-xs text-slate-500 text-center py-4">Chưa có thẻ nào. Hãy thêm từ ở trên.</p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {cards.map((c) => (
+                  <div key={c.id} className="p-3 rounded-xl bg-stone-50 border border-stone-200/80 flex items-start justify-between gap-2 text-xs">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-sm text-slate-800">{c.English}</span>
+                        {c.IPA_Ending_Focus && <span className="text-sage-700 font-medium">{c.IPA_Ending_Focus}</span>}
+                        <span className="px-1.5 py-0.5 rounded bg-stone-200/70 text-[10px] font-semibold text-slate-600">
+                          {c.Tags}
+                        </span>
+                      </div>
+                      <p className="text-slate-700 font-medium">{c.Vietnamese}</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        {c.Image_File} • {c.Audio_File}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCards((prev) => prev.filter((item) => item.id !== c.id))}
+                      className="text-rose-600 font-semibold px-2 py-1 rounded-lg hover:bg-rose-50 shrink-0"
+                    >
+                      Xóa
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={cards.length === 0}
+              onClick={() => {
+                downloadAnkiCSV(cards);
+                toast('Đã xuất file .CSV chuẩn UTF-8 (có BOM)!');
+              }}
+              className="w-full min-h-[48px] rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-40 text-white font-bold text-sm transition-all"
+            >
+              Xuất file .CSV cho Anki (UTF-8 BOM)
+            </button>
+          </div>
+
+          {/* Sao lưu / Khôi phục JSON */}
+          <div className="bg-white rounded-2xl shadow-sm border border-stone-200/80 p-4 space-y-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-800">Sao lưu & Khôi phục dữ liệu (.JSON)</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Dễ dàng chuyển toàn bộ Observation Log & Thẻ Anki giữa Điện thoại và Laptop.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={handleExportJSON}
+                className="min-h-[44px] rounded-xl border border-sage-600 text-sage-700 font-bold text-xs hover:bg-sage-50"
+              >
+                Xuất sao lưu (.JSON)
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[44px] rounded-xl border border-stone-300 text-slate-700 font-bold text-xs hover:bg-stone-100"
+              >
+                Khôi phục (.JSON)
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportJSON}
+                className="hidden"
+              />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // =========================================================================
+    // MAIN APP SHELL
+    // =========================================================================
+    function App() {
+      const [activeTab, setActiveTab] = useState('log');
+      const [logs, setLogs] = useState(() => loadJSON(STORAGE_KEYS.LOGS, []));
+      const [cards, setCards] = useState(() => loadJSON(STORAGE_KEYS.CARDS, []));
+      const [apiKey, setApiKey] = useState(() => localStorage.getItem(STORAGE_KEYS.API_KEY) || '');
+      const [model, setModel] = useState(() => localStorage.getItem(STORAGE_KEYS.MODEL) || 'gemini-2.5-flash');
+      const [weeklyMenu, setWeeklyMenu] = useState(() => loadJSON(STORAGE_KEYS.WEEKLY_MENU, null));
+      const [coachResult, setCoachResult] = useState(() => loadJSON(STORAGE_KEYS.COACH_RESULT, null));
+      const [toastMsg, setToastMsg] = useState('');
+
+      useEffect(() => saveJSON(STORAGE_KEYS.LOGS, logs), [logs]);
+      useEffect(() => saveJSON(STORAGE_KEYS.CARDS, cards), [cards]);
+      useEffect(() => localStorage.setItem(STORAGE_KEYS.API_KEY, apiKey), [apiKey]);
+      useEffect(() => localStorage.setItem(STORAGE_KEYS.MODEL, model), [model]);
+      useEffect(() => saveJSON(STORAGE_KEYS.WEEKLY_MENU, weeklyMenu), [weeklyMenu]);
+      useEffect(() => saveJSON(STORAGE_KEYS.COACH_RESULT, coachResult), [coachResult]);
+
+      useEffect(() => {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }, [activeTab]);
+
+      const toast = (msg) => {
+        setToastMsg(msg);
+        setTimeout(() => setToastMsg(''), 2800);
+      };
+
+      const analysis = useMemo(() => analyzeLogs(logs), [logs]);
+
+      const handleSaveLog = (entry) => {
+        setLogs((prev) => {
+          const idx = prev.findIndex((item) => item.id === entry.id);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = entry;
+            return next;
+          }
+          return [entry, ...prev];
+        });
+        toast(entry.Thoi_Luong_Man_Hinh > 20 ? 'Đã lưu! Lưu ý: Vượt 20p kích hoạt Veto Đỏ.' : 'Đã lưu Observation Log!');
+      };
+
+      const handleDeleteLog = (id) => {
+        setLogs((prev) => prev.filter((l) => l.id !== id));
+        toast('Đã xóa log.');
+      };
+
+      const handleRestoreData = ({ logs: newLogs, cards: newCards }) => {
+        setLogs(newLogs);
+        setCards(newCards);
+      };
+
+      const tabs = [
+        { id: 'log', label: 'Quick Log', icon: Icons.Log },
+        { id: 'dashboard', label: 'Veto', icon: Icons.Dashboard, badge: analysis.recentAlertsCount },
+        { id: 'ai', label: 'AI Hub', icon: Icons.Sparkles },
+        { id: 'anki', label: 'Anki CSV', icon: Icons.Cards },
+      ];
+
+      return (
+        <div className="min-h-screen flex flex-col max-w-xl mx-auto pb-24">
+          {/* Top Header */}
+          <header className="sticky top-0 z-30 bg-cream/90 backdrop-blur-md border-b border-stone-200/80 px-4 py-3 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-sage-600 text-white flex items-center justify-center font-bold text-sm shadow-sm">
+                K
+              </div>
+              <div>
+                <h1 className="text-sm font-bold text-slate-800 leading-tight">Kid-OS v3.1 Tracker</h1>
+                <p className="text-[11px] text-slate-500">Bé trai ({getChildAgeLabel()}) • Local-first</p>
+              </div>
+            </div>
+
+            {analysis.recentAlertsCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab('dashboard')}
+                className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 text-xs font-bold border border-rose-200 animate-pulse"
+              >
+                {analysis.recentAlertsCount} Veto
+              </button>
+            ) : (
+              <span className="px-2.5 py-1 rounded-full bg-sage-100 text-sage-700 text-xs font-semibold">
+                Veto OK
+              </span>
+            )}
+          </header>
+
+          {/* Toast */}
+          {toastMsg && (
+            <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-slate-800 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg">
+              {toastMsg}
+            </div>
+          )}
+
+          {/* Main Content */}
+          <main className="flex-1 px-3.5 pt-4">
+            {activeTab === 'log' && (
+              <QuickLogTab logs={logs} onSaveLog={handleSaveLog} onDeleteLog={handleDeleteLog} toast={toast} />
+            )}
+            {activeTab === 'dashboard' && <DashboardTab analysis={analysis} />}
+            {activeTab === 'ai' && (
+              <AIHubTab
+                apiKey={apiKey}
+                setApiKey={setApiKey}
+                model={model}
+                setModel={setModel}
+                recent7DaysLogs={analysis.recent7DaysLogs}
+                weeklyMenu={weeklyMenu}
+                setWeeklyMenu={setWeeklyMenu}
+                coachResult={coachResult}
+                setCoachResult={setCoachResult}
+                toast={toast}
+              />
+            )}
+            {activeTab === 'anki' && (
+              <AnkiTab
+                cards={cards}
+                setCards={setCards}
+                apiKey={apiKey}
+                model={model}
+                logs={logs}
+                onRestoreData={handleRestoreData}
+                toast={toast}
+              />
+            )}
+          </main>
+
+          {/* Mobile-first Bottom Navigation */}
+          <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-stone-200 safe-bottom">
+            <div className="max-w-xl mx-auto grid grid-cols-4">
+              {tabs.map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`relative flex flex-col items-center justify-center py-2.5 min-h-[58px] transition-colors ${
+                      active ? 'text-sage-600' : 'text-slate-400 hover:text-slate-600'
+                    }`}
+                  >
+                    <div className="relative">
+                      <Icon className="w-6 h-6" />
+                      {tab.badge > 0 && (
+                        <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                          {tab.badge}
+                        </span>
+                      )}
+                    </div>
+                    <span className={`text-[11px] mt-0.5 ${active ? 'font-bold' : 'font-medium'}`}>
+                      {tab.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+
+    // Register Service Worker for PWA
+    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
