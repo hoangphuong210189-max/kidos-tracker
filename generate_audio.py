@@ -1,33 +1,43 @@
 """
-Kid-OS All-in-One v4.1 — Bộ tạo audio phát âm chuẩn (Offline MP3)
-Sử dụng Microsoft Edge TTS (miễn phí, không cần API Key):
-  - Tiếng Việt: vi-VN-NamMinhNeural (Giọng nam miền Bắc / Hà Nội chuẩn, tốc độ -15%)
-  - Tiếng Anh : en-US-GuyNeural (Giọng nam Mỹ rõ âm cuối, tốc độ -10%)
+Kid-OS All-in-One v4.1 — Bộ tạo audio phát âm chuẩn (Offline MP3 - 100% Open Source)
+Sử dụng Piper VITS (chạy cục bộ, không bị chặn IP):
+  - Tiếng Việt: vi_VN-diemdam-medium (Giọng nam miền Bắc / Hà Nội điềm đạm, rõ chữ)
+    Nguồn: https://huggingface.co/vnhellboy/vietnamese-piper-voices
+  - Tiếng Anh : en_US-ryan-medium (Giọng nam Mỹ chuẩn, rõ âm cuối)
+    Nguồn: https://huggingface.co/rhasspy/piper-voices
 
 Cách chạy:
-  pip install edge-tts
+  pip install piper-tts
+  (Cần có ffmpeg để nén WAV -> MP3)
   python generate_audio.py
 """
 
-import asyncio
 import os
+import shutil
+import subprocess
 import sys
+import urllib.request
 
 try:
-    import edge_tts
+    from piper.voice import PiperVoice
+    from piper.config import SynthesisConfig
 except ImportError:
-    print("Chưa cài đặt edge-tts. Vui lòng chạy: pip install edge-tts")
-    sys.exit(1)
+    try:
+        from piper import PiperVoice  # older piper-tts fallback
+        SynthesisConfig = None
+    except ImportError:
+        print("Chưa cài đặt piper-tts. Vui lòng chạy: pip install piper-tts")
+        sys.exit(1)
 
-VI_VOICE = "vi-VN-NamMinhNeural"
-VI_RATE = "-15%"
+import wave
 
-EN_VOICE = "en-US-GuyNeural"
-EN_RATE = "-10%"
+VI_MODEL_URL = "https://huggingface.co/vnhellboy/vietnamese-piper-voices/resolve/main/vits-piper-vi_VN-diemdam-medium/vi_VN-diemdam-medium.onnx"
+VI_CONFIG_URL = "https://huggingface.co/vnhellboy/vietnamese-piper-voices/resolve/main/vits-piper-vi_VN-diemdam-medium/vi_VN-diemdam-medium.onnx.json"
 
-# Danh sách đồng bộ với js/data.js & js/utils.js (KidOS.AUDIO_MAP)
+EN_MODEL_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/medium/en_US-ryan-medium.onnx"
+EN_CONFIG_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json"
+
 VI_ITEMS = [
-    # 12 từ vựng Tiếng Việt chuẩn
     ("vn1", "Xe lửa"),
     ("vn2", "Xe tải"),
     ("vn3", "Xe cứu hỏa"),
@@ -40,7 +50,6 @@ VI_ITEMS = [
     ("vn10", "Quả chuối"),
     ("vn11", "Quả bưởi"),
     ("vn12", "Quả nhãn"),
-    # 4 bài Đồng dao 4 chữ
     (
         "dd1",
         "Chi chi chành chành. Cái đanh thổi lửa. Con ngựa đứt cương. Ba vương ngũ đế. Chấp chế đi tìm. Ù à ù ập!",
@@ -57,7 +66,6 @@ VI_ITEMS = [
         "dd4",
         "Kéo cưa lừa xẻ. Ông thợ nào khỏe. Về ăn cơm vua. Ông thợ nào thua. Về bú tí mẹ!",
     ),
-    # 7 màu sắc (Bảng vẽ biết nói)
     ("color_vi_red", "Màu đỏ"),
     ("color_vi_yellow", "Màu vàng"),
     ("color_vi_green", "Màu xanh lá"),
@@ -65,14 +73,12 @@ VI_ITEMS = [
     ("color_vi_purple", "Màu tím"),
     ("color_vi_pink", "Màu hồng"),
     ("color_vi_black", "Màu đen"),
-    # Câu nhắc an toàn & phản hồi phổ biến
     ("veto_distance", "Lùi lại vạch vàng mới chơi tiếp được nhé!"),
     ("veto_sleep", "Xe tải đi ngủ rồi, hẹn bé ngày mai nhé!"),
     ("praise_good", "Giỏi quá!"),
 ]
 
 EN_ITEMS = [
-    # 30 từ lõi Tiếng Anh (Xe cộ, Động vật, Hành động)
     ("en1", "Truck"),
     ("en2", "Bus"),
     ("en3", "Boat"),
@@ -103,7 +109,6 @@ EN_ITEMS = [
     ("en28", "Sleep"),
     ("en29", "Kiss"),
     ("en30", "Read"),
-    # 7 màu sắc Tiếng Anh
     ("color_en_red", "Red"),
     ("color_en_yellow", "Yellow"),
     ("color_en_green", "Green"),
@@ -111,7 +116,6 @@ EN_ITEMS = [
     ("color_en_purple", "Purple"),
     ("color_en_pink", "Pink"),
     ("color_en_black", "Black"),
-    # Câu TPR & khen ngợi
     ("tpr_jump", "Jump!"),
     ("tpr_clap", "Clap!"),
     ("tpr_stop", "Stop!"),
@@ -119,30 +123,74 @@ EN_ITEMS = [
 ]
 
 
-async def synth(text: str, voice: str, rate: str, out_path: str) -> None:
-    communicate = edge_tts.Communicate(text, voice, rate=rate)
-    await communicate.save(out_path)
-    print(f"  [OK] {out_path}  <-  {text[:40]}")
+def download_file(url: str, dest: str) -> None:
+    if os.path.exists(dest) and os.path.getsize(dest) > 0:
+        return
+    print(f"Đang tải: {url}")
+    req = urllib.request.Request(url, headers={"User-Agent": "KidOS-Audio-Builder/1.0"})
+    with urllib.request.urlopen(req, timeout=180) as resp, open(dest, "wb") as out:
+        shutil.copyfileobj(resp, out)
 
 
-async def main() -> None:
+def synth_to_mp3(voice: PiperVoice, text: str, mp3_path: str, length_scale: float = 1.1) -> None:
+    wav_path = mp3_path[:-4] + ".wav"
+    with wave.open(wav_path, "wb") as wav_file:
+        if SynthesisConfig is not None:
+            cfg = SynthesisConfig(length_scale=length_scale)
+            voice.synthesize_wav(text, wav_file, syn_config=cfg)
+        else:
+            voice.synthesize(text, wav_file, length_scale=length_scale)
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", wav_path,
+            "-codec:a", "libmp3lame",
+            "-b:a", "48k",
+            "-ar", "22050",
+            mp3_path,
+        ],
+        check=True,
+    )
+    os.remove(wav_path)
+    print(f"  [OK] {os.path.basename(mp3_path)} <- {text[:40]}")
+
+
+def main() -> None:
+    if not shutil.which("ffmpeg"):
+        print("Không tìm thấy ffmpeg. Vui lòng cài ffmpeg trước khi chạy.")
+        sys.exit(1)
+
     base_dir = os.path.dirname(os.path.abspath(__file__))
+    models_dir = os.path.join(base_dir, ".piper_models")
     vi_dir = os.path.join(base_dir, "audio", "vi")
     en_dir = os.path.join(base_dir, "audio", "en")
+    os.makedirs(models_dir, exist_ok=True)
     os.makedirs(vi_dir, exist_ok=True)
     os.makedirs(en_dir, exist_ok=True)
 
-    print(f"\n=== Đang tạo {len(VI_ITEMS)} file Tiếng Việt ({VI_VOICE}, {VI_RATE}) ===")
+    vi_onnx = os.path.join(models_dir, "vi_VN-diemdam-medium.onnx")
+    vi_json = vi_onnx + ".json"
+    en_onnx = os.path.join(models_dir, "en_US-ryan-medium.onnx")
+    en_json = en_onnx + ".json"
+
+    download_file(VI_MODEL_URL, vi_onnx)
+    download_file(VI_CONFIG_URL, vi_json)
+    download_file(EN_MODEL_URL, en_onnx)
+    download_file(EN_CONFIG_URL, en_json)
+
+    print(f"\n=== Đang tạo {len(VI_ITEMS)} file Tiếng Việt (Piper vi_VN-diemdam-medium) ===")
+    vi_voice = PiperVoice.load(vi_onnx, config_path=vi_json)
     for item_id, text in VI_ITEMS:
-        await synth(text, VI_VOICE, VI_RATE, os.path.join(vi_dir, f"{item_id}.mp3"))
+        synth_to_mp3(vi_voice, text, os.path.join(vi_dir, f"{item_id}.mp3"), length_scale=1.15)
 
-    print(f"\n=== Đang tạo {len(EN_ITEMS)} file Tiếng Anh ({EN_VOICE}, {EN_RATE}) ===")
+    print(f"\n=== Đang tạo {len(EN_ITEMS)} file Tiếng Anh (Piper en_US-ryan-medium) ===")
+    en_voice = PiperVoice.load(en_onnx, config_path=en_json)
     for item_id, text in EN_ITEMS:
-        await synth(text, EN_VOICE, EN_RATE, os.path.join(en_dir, f"{item_id}.mp3"))
+        synth_to_mp3(en_voice, text, os.path.join(en_dir, f"{item_id}.mp3"), length_scale=1.08)
 
-    print("\nHoàn tất! Đã tạo xong toàn bộ file MP3 trong thư mục audio/vi và audio/en.")
-    print("Hãy tải thư mục audio/ lên GitHub Pages để Kid-OS phát giọng chuẩn offline.")
+    print("\nHoàn tất! Đã tạo xong toàn bộ 67 file MP3 trong thư mục audio/vi và audio/en.")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
